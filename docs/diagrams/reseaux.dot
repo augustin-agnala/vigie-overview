@@ -1,0 +1,44 @@
+digraph reseaux {
+  graph [rankdir=LR, bgcolor="white", fontname="Inter", fontsize=13, nodesep=0.3, ranksep=0.9,
+         splines=spline, pad=0.3, newrank=true, compound=true,
+         label="Réseaux Docker : la base n'a aucune route vers Internet, seul le proxy est exposé",
+         labelloc=t, fontcolor="#334155"];
+  node  [shape=box, style="rounded,filled", fontname="Inter", fontsize=12, color="#334155",
+         fillcolor="#DCFCE7", penwidth=1.1, margin="0.16,0.07", width=1.8];
+  edge  [color="#475569", penwidth=1.2, arrowsize=0.7, fontname="Inter", fontsize=10, fontcolor="#475569"];
+
+  internet [label="Utilisateurs\n(HTTPS)", fillcolor="#E0F2FE"];
+  ext      [label="API externes\n(marché, IA)", fillcolor="#E0F2FE"];
+  traefik  [label="Traefik\n(TLS, en-têtes, débit)", fillcolor="#E0F2FE"];
+
+  subgraph cluster_proxy {
+    label="réseau proxy (partagé)"; color="#94A3B8"; style="rounded,dashed"; fontsize=11; fontcolor="#334155";
+    web [label="web\n(fichiers statiques)"];
+    api [label="api"];
+  }
+
+  subgraph cluster_sortie {
+    label="réseau de sortie (Internet sortant)"; color="#94A3B8"; style="rounded,dashed"; fontsize=11; fontcolor="#334155";
+    collecte [label="collecte"];
+    moteurs  [label="moteurs"];
+    analyse  [label="analyse"];
+    lab      [label="recherche"];
+  }
+
+  db [label="PostgreSQL
+réseau interne seul
+(internal: true)", fillcolor="#FEF3C7", width=2.2];
+
+  internet -> traefik [label=" 443"];
+  traefik -> web;
+  traefik -> api [label=" /api"];
+  api -> db;
+  collecte -> db;
+  moteurs -> db;
+  analyse -> db;
+  lab -> db;
+  ext -> lab [lhead=cluster_sortie, dir=back, style=dashed, constraint=false, label=" sortant"];
+
+  { rank=same; web; api; }
+  { rank=same; internet; ext; }
+}

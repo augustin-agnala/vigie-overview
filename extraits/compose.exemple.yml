@@ -1,0 +1,112 @@
+# Extrait réécrit pour ce dépôt : la forme de la pile de production, sans ses services métier.
+# Noms de services, images, valeurs et domaine sont illustratifs. Un seul fichier décrit toute la pile ;
+# chaque service Python est la même image lancée avec une commande différente (`app serve <service>`).
+name: plateforme
+
+x-journaux: &journaux
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}   # un service bavard ne remplit pas le disque
+
+# Socle commun des services Python : non root, système de fichiers en lecture seule, aucune capacité Linux.
+x-service: &service
+  image: ${APP_IMAGE:?image étiquetée au commit}
+  user: "${APP_UID:-10001}:${APP_GID:-10001}"
+  restart: unless-stopped
+  init: true                 # tini en PID 1 : SIGTERM transmis, arrêt propre
+  read_only: true
+  tmpfs: ["/tmp:size=128m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *journaux
+  env_file: ["${APP_SECRETS_DIR:?}/db.env"]   # hors dépôt, mode 600
+  depends_on:
+    db: {condition: service_healthy}
+
+x-sante: &sante
+  interval: 30s
+  timeout: 20s
+  retries: 3
+  start_period: 90s
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    env_file: ["${APP_SECRETS_DIR:?}/db.env"]
+    volumes: ["./data/pg:/var/lib/postgresql/data"]
+    networks: [interne]
+    mem_limit: 3g
+    cpus: 3
+    shm_size: 512m
+    logging: *journaux
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  collecte:
+    <<: *service
+    command: ["serve", "collecte"]
+    environment: {APP_SERVICE: collecte}
+    networks: [interne, sortie]
+    mem_limit: 1g
+    cpus: 1
+    healthcheck: {test: ["CMD", "app", "health", "collecte"], <<: *sante}
+
+  # Un conteneur par moteur : un moteur qui plante ou sature sa mémoire n'arrête pas l'autre.
+  moteur-1:
+    <<: *service
+    command: ["serve", "moteur-1"]
+    environment: {APP_SERVICE: moteur_1, OMP_NUM_THREADS: "2"}
+    networks: [interne, sortie]
+    mem_limit: 1536m
+    cpus: 1.5
+    healthcheck: {test: ["CMD", "app", "health", "moteur_1"], <<: *sante}
+
+  api:
+    <<: *service
+    command: ["serve", "api"]
+    environment: {APP_SERVICE: api}
+    networks: [interne, proxy]
+    mem_limit: 1536m
+    cpus: 1.5
+    healthcheck: {test: ["CMD", "app", "health", "api"], <<: *sante}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.services.app-api.loadbalancer.server.port=8000
+      - traefik.http.middlewares.app-rl.ratelimit.average=50
+      - traefik.http.middlewares.app-rl.ratelimit.burst=100
+      - traefik.http.routers.app-api.rule=Host(`app.example.com`) && PathPrefix(`/api`)
+      - traefik.http.routers.app-api.entrypoints=websecure
+      - traefik.http.routers.app-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.app-api.middlewares=security-headers@file,app-rl
+
+  web:
+    image: ${APP_WEB_IMAGE:?}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [proxy]
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *journaux
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.app-web.rule=Host(`app.example.com`)
+      - traefik.http.routers.app-web.entrypoints=websecure
+      - traefik.http.routers.app-web.tls.certresolver=letsencrypt
+
+networks:
+  # La base n'a aucune route vers Internet. Sous-réseaux fixés à la main : sur un hôte qui fait
+  # tourner beaucoup de piles, les réservoirs d'adresses automatiques de Docker s'épuisent.
+  interne:
+    internal: true
+    ipam: {config: [{subnet: "10.240.10.0/27"}]}
+  sortie:
+    ipam: {config: [{subnet: "10.240.10.32/27"}]}
+  proxy:
+    external: true

@@ -1,0 +1,35 @@
+digraph calcul {
+  graph [rankdir=LR, bgcolor="white", fontname="Inter", fontsize=13, nodesep=0.45, ranksep=0.9,
+         splines=spline, pad=0.3, newrank=true,
+         label="Calcul réparti : un agent « pull » par machine, la charge s'adapte seule",
+         labelloc=t, fontcolor="#334155"];
+  node  [shape=box, style="rounded,filled", fontname="Inter", fontsize=12, color="#334155",
+         fillcolor="#DCFCE7", penwidth=1.1, margin="0.16,0.08", width=2.0];
+  edge  [color="#475569", penwidth=1.2, arrowsize=0.7, fontname="Inter", fontsize=10, fontcolor="#475569"];
+
+  subgraph cluster_serveur {
+    label="Serveur Vigie"; color="#94A3B8"; style="rounded"; fontsize=12; fontcolor="#334155"; margin=14;
+    ui       [label="Interface\n« ajouter une machine »", fillcolor="#F1F5F9"];
+    machines [label="Service machines\n(SSH, installation)"];
+    api      [label="API agents\n(HTTPS)"];
+    file     [label="File de travaux\n(baux, priorités)", fillcolor="#FEF3C7"];
+  }
+
+  subgraph cluster_noeud {
+    label="Machine du lab (portable, serveur...)"; color="#94A3B8"; style="rounded"; fontsize=12; fontcolor="#334155"; margin=14;
+    agent   [label="Agent\n(service systemd utilisateur)"];
+    mesure  [label="Mesure légère\n(CPU, mémoire, plafond cgroup)", fillcolor="#F1F5F9"];
+    travail [label="Travaux en parallèle\n(environnement isolé)", fillcolor="#F1F5F9"];
+  }
+
+  ui -> machines [label=" 1. demande"];
+  machines -> agent [label=" 2. installe par SSH,\n attend le 1er pouls"];
+  agent -> api [label=" 3. pouls + demande\n de travail (sortant)"];
+  file -> api [dir=both];
+  agent -> mesure [dir=both, label=" charge"];
+  agent -> travail [label=" lance"];
+  travail -> agent [style=dashed, label=" résultat", constraint=false];
+
+  { rank=same; ui; file; }
+  { rank=same; machines; api; }
+}
